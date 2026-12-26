@@ -1,0 +1,7 @@
+[
+    { "token": "gtk1", "scope": "asia-northeast2" },
+    {
+        "token": "gmec1", "scope": "me-central1",
+        "server": { "title": "qatar", "bit": 13, "ping": "34.18.61.77" }
+    }
+]

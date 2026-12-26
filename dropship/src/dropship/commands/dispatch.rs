@@ -79,10 +79,14 @@ async fn background_task(
 
             // ip list comes back
             Command::UpdateConfigFromRemote => {
+                let ctx = ctx.clone();
                 tokio::spawn(async move {
                     match api::fetch_dropship_api_data().await {
                         Ok(data) => {
                             let _ = events_tx.send(Event::ApiResponse(data));
+                            if let Some(ctx) = ctx {
+                                ctx.request_repaint();
+                            }
                         }
                         Err(e) => {
                             log::error!("failed {}. [{}]", &command, e);
@@ -92,12 +96,15 @@ async fn background_task(
             }
 
             // want a ping estimate for ip
-            Command::Ping { ref ip } => {
-                let ip = ip.clone();
+            Command::Ping { ip, region } => {
+                let ctx = ctx.clone();
                 tokio::spawn(async move {
-                    let pong = ping::ping_ip(&ip).await;
+                    let pong = ping::measure(&ip, region).await;
 
                     let _ = events_tx.send(Event::Pong { ip, pong });
+                    if let Some(ctx) = ctx {
+                        ctx.request_repaint();
+                    }
                 });
             }
 
@@ -166,14 +173,12 @@ async fn background_task(
                 blocked_servers,
                 already_known_paths,
             } => {
-                // FIXME probably should have a rc so it can't conflict state and infinitely think it's loading
-                // if the queue is drained out of order :<
+                // Acquire in command order so an older cached list can't overwrite
+                // a refresh or a more recent selection if the tasks start out of order.
+                let mut guard = wfp_connection.clone().lock_owned().await;
                 let _ = events_tx.send(Event::DropshipLoadingStateChange(true));
 
-                let wfp_connection = wfp_connection.clone();
-                tokio::spawn(async move {
-                    let mut guard = wfp_connection.lock().await;
-
+                tokio::task::spawn_blocking(move || {
                     match &mut *guard {
                         Some(wfp_connection) => {
                             match firewall::win::apply_blocked_ips_wfp(

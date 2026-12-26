@@ -17,8 +17,8 @@ pub const INTERVAL_PROCESS_CHECK: Duration = Duration::from_millis(900);
 // pub const DROPSHIP_API_URL: &str = "http://127.0.0.1:9999/dropship.json";
 pub const DROPSHIP_API_URL: &str = "https://stowmyy.github.io/dropship/ips.json";
 
-pub const UPDATE_URI: &str = "https://api.github.com/repos/stowmyy/dropship/releases/latest";
-pub const GITHUB_URI: &str = "https://github.com/stowmyy/dropship";
+pub const UPDATE_URI: &str = "https://api.github.com/repos/alfahadgm/dropship/releases/latest";
+pub const GITHUB_URI: &str = "https://github.com/alfahadgm/dropship";
 pub const BINARY_NAME: &str = "dropship.exe";
 
 pub const DISCORD_INVITE_LINK: &str = "https://discord.gg/QYrF8CVhbC";

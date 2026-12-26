@@ -36,6 +36,7 @@ pub enum Command {
     // ping
     Ping {
         ip: String,
+        region: Option<&'static str>,
     },
 
     // if a player hates dropship and wants to leave no trace

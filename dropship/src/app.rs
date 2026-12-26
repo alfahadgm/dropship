@@ -5,11 +5,12 @@ use crate::{
     firewall::{self, applications::ApplicationType},
     logger,
     overwatch::ServerSelection,
+    ping::Pings,
     visuals,
 };
 use eframe::egui;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::PathBuf,
     sync::{Arc, atomic},
 };
@@ -105,7 +106,7 @@ pub struct TemplateApp {
     // pub(crate) known_applications: Option<Vec<applications::Application>>,
     // pub(crate) known_applications: Option<HashSet<PathBuf>>,
     pub(crate) logs: Vec<logger::Message>,
-    pub(crate) pings: HashMap<String, Result<f32, String>>,
+    pub(crate) pings: Pings,
     pub(crate) update_available: Option<update::AvailableUpdate>,
 
     //
@@ -194,7 +195,7 @@ impl TemplateApp {
             wfp_connection.clone(),
         );
 
-        startup_dispatch(&commands_tx, &cache);
+        startup_dispatch(&commands_tx);
 
         let mut app = Self {
             //
@@ -210,7 +211,7 @@ impl TemplateApp {
             game_open: false,
             installing_status: update::UpdatingStatus::NotActive,
             logs: vec![],
-            pings: HashMap::new(),
+            pings: Pings::default(),
             update_available: None,
 
             //
@@ -246,6 +247,7 @@ impl TemplateApp {
         }
 
         app.apply_theme(&cc.egui_ctx);
+        app.request_missing_pings();
         app.apply_wfp_session();
         app.apply_mini_mode(&cc.egui_ctx);
 
@@ -259,6 +261,13 @@ impl TemplateApp {
             }
         }
         &[]
+    }
+
+    pub(crate) fn request_missing_pings(&mut self) {
+        if let Some(data) = self.cache.as_ref().and_then(|c| c.cached_api_data.as_ref()) {
+            self.pings
+                .request_missing(&data.servers.overwatch, &self.commands_tx);
+        }
     }
 
     fn apply_zoom(&mut self, ui: &egui::Context, zoom: f32) {
@@ -684,7 +693,14 @@ impl eframe::App for TemplateApp {
                                 };
                             }
 
-                            ui.label("i want to play on..");
+                            if components::server_list_item::refresh_ping_button(
+                                ui,
+                                !self.known_servers().is_empty(),
+                                self.pings.is_checking(),
+                            ).clicked() {
+                                self.pings.clear();
+                                self.request_missing_pings();
+                            }
                         });
 
                         ui.separator();
@@ -977,13 +993,11 @@ impl TemplateApp {
                 continue;
             }
 
-            if let Some(ping) = self.pings.get(&s.ping) {
-                if let Ok(ping) = ping {
-                    if *ping < lowest_ping {
-                        lowest_ping = *ping;
-                        lowest_ping_server = Some(s);
-                    }
-                }
+            if let Some(Ok(ping)) = self.pings.get(&s.ping)
+                && ping.ms < lowest_ping
+            {
+                lowest_ping = ping.ms;
+                lowest_ping_server = Some(s);
             }
         }
 

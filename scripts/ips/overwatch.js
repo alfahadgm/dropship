@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { isIP } from "node:net";
+import extraScopes from "./extra-scopes.json" with { type: "json" };
 
 // these ids should *never* change (these are bitflags in a u64)
 const competitive_bits = {
@@ -28,20 +30,7 @@ const groups = {
     "blizzard/ams1": "64.224.26.0/23",
 };
 
-// add gpc to groups
-{
-    const response = await fetch("https://www.gstatic.com/ipranges/cloud.json");
-    const data = await response.json();
-
-    Object.assign(groups, Object.fromEntries(Object.entries(
-        data.prefixes.reduce((acc, x) => ((acc[`google/${x.scope}`] ??= []).push(x.ipv4Prefix ?? x.ipv6Prefix), acc), {})
-    ).map(([scope, prefixes]) => [scope, prefixes.join(',')])));
-}
-
-// helpful ~ ^.^ ~
-console.table(Object.keys(groups));
-
-const overwatch = [
+const servers = [
     // ams1
     {
         title: 'netherlands',
@@ -54,7 +43,7 @@ const overwatch = [
     {
         title: 'brazil 2',
         token: 'gbr1',
-        block: groups["google/southamerica-east1"],
+        scope: "southamerica-east1",
         bit: competitive_bits.gbr1,
         ping: "34.39.128.0",
     },
@@ -62,7 +51,7 @@ const overwatch = [
     {
         title: 'finland 2',
         token: 'gen1',
-        block: groups["google/europe-north1"],
+        scope: "europe-north1",
         bit: competitive_bits.gen1,
         ping: "34.88.0.1",
     },
@@ -70,7 +59,7 @@ const overwatch = [
     {
         title: 'saudi arabia',
         token: 'gmec2',
-        block: groups["google/me-central2"],
+        scope: "me-central2",
         bit: competitive_bits.gmec2,
         ping: "34.166.0.84",
     },
@@ -78,7 +67,7 @@ const overwatch = [
     {
         title: 'singapore 2',
         token: 'gsg1',
-        block: groups["google/asia-southeast1"],
+        scope: "asia-southeast1",
         bit: competitive_bits.gsg1,
         ping: "34.1.128.4",
     },
@@ -86,7 +75,7 @@ const overwatch = [
     {
         title: 'japan 2',
         token: 'gtk1',
-        block: groups["google/asia-northeast1"],
+        scope: "asia-northeast1",
         bit: competitive_bits.gtk1,
         ping: "34.84.0.0",
     },
@@ -94,7 +83,7 @@ const overwatch = [
     {
         title: 'usa - east 2',
         token: 'gue4',
-        block: groups["google/us-east4"],
+        scope: "us-east4",
         bit: competitive_bits.gue4,
         ping: "8.228.65.52",
     },
@@ -141,29 +130,46 @@ const overwatch = [
     },
 ];
 
-// tests
+export function buildOverwatch(prefixes) {
+    const byScope = Map.groupBy(prefixes, prefix => prefix.scope);
+    function ranges(scope) {
+        const entries = byScope.get(scope);
+        assert.ok(entries?.length, `missing Google Cloud scope: ${scope}`);
+        return entries.map(({ ipv4Prefix, ipv6Prefix }) => {
+            const cidr = ipv4Prefix ?? ipv6Prefix;
+            const [ip, length, extra] = cidr?.split("/") ?? [];
+            const family = isIP(ip);
+            assert.ok(
+                family && extra === undefined && /^[1-9]\d*$/.test(length) &&
+                    length <= (family === 4 ? 32 : 128),
+                `invalid prefix for ${scope}: ${cidr}`
+            );
+            return cidr;
+        });
+    }
 
-// bits must be present
-assert.ok(
-    overwatch.every(x => "bit" in x),
-    "missing a bit"
-);
+    const overwatch = servers.map(({ scope, ...server }) => {
+        if (scope) server.block = ranges(scope).join(",");
+        return server;
+    });
 
-// bits must be unique
-assert.ok(
-    (() => {
-        const s = new Set();
-        return overwatch.every(x => !s.has(x.bit) && s.add(x.bit));
-    })(),
-    "duplicate bit found"
-);
+    // Keep the desktop client and the published list in sync during rollout.
+    for (const { scope, token, server: metadata } of extraScopes) {
+        const server = overwatch.find(s => s.token === token);
+        if (server) {
+            server.block = [...new Set([...server.block.split(","), ...ranges(scope)])].join(",");
+        } else {
+            assert.ok(metadata, `unknown server: ${token}`);
+            overwatch.push({ token, ...metadata, block: ranges(scope).join(",") });
+        }
+    }
 
-// bits must map to u64
-assert.ok(
-    overwatch.every(x => x.bit >= 0 && x.bit < 64 && x.bit % 1) == 0,
-    "missing a bit"
-);
-
-export {
-    overwatch,
-};
+    const bits = new Set([competitive_bits.icn1]); // retired, never reuse
+    for (const { token, bit, block } of overwatch) {
+        assert.ok(block, `missing ranges for ${token}`);
+        assert.ok(Number.isInteger(bit) && bit >= 0 && bit < 64, `invalid bit for ${token}`);
+        assert.ok(!bits.has(bit), `duplicate bit for ${token}`);
+        bits.add(bit);
+    }
+    return overwatch;
+}

@@ -1,6 +1,8 @@
 
 # dropship v3
 
+This fork of [stowmyy's Dropship](https://github.com/stowmyy/dropship) adds numeric ping readings, manual refresh, and expanded region coverage. Its Windows builds check this fork for updates and use the upstream server list with additional Google Cloud ranges.
+
 <!--
 ```ruby
 OW2 // DROPSHIP
@@ -16,13 +18,13 @@ OW2 // DROPSHIP
    a portable server selector for overwatch
   </td>
   <td>
-    <a href="https://github.com/stowmyy/dropship/releases/latest/download/dropship.exe" target="_blank">
+    <a href="https://github.com/alfahadgm/dropship/releases/latest/download/dropship.exe" target="_blank">
      <p></p>
      <pre>download</pre>
     </a>
   </td>
     <td>
-    <a href="https://github.com/stowmyy/dropship/releases" target="_blank">
+    <a href="https://github.com/alfahadgm/dropship/releases" target="_blank">
      <p></p>
      <pre>versions</pre>
     </a>
@@ -48,6 +50,7 @@ OW2 // DROPSHIP
 ## faq
 question | answer
 :-------------------------|:-------------------------
+what do the ping numbers mean? | `42 ms` is the average round trip to a region's ping address. If that address doesn't reply, `~42 ms` estimates latency using a [Google Cloud regional endpoint](https://docs.cloud.google.com/storage/docs/regional-endpoints). A dash means neither measurement succeeded. Click **refresh ping** to check all regions again without changing your blocks. Your in-game ping may differ.
 it's not working :( | please write a message in https://discord.gg/QYrF8CVhbC or open an issue here https://github.com/stowmyy/dropship/issues
 do i need to keep the app open? | no - blocking servers is permanent (unless you select the option to block only while dropship is open)
 how do i uninstall? | click the `disable dropship` button and then delete the `.exe`

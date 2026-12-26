@@ -26,7 +26,7 @@ pub enum Event {
     // pong
     Pong {
         ip: String,
-        pong: Result<f32, String>,
+        pong: crate::ping::PingResult,
     },
 
     // #[strum(detailed_message = "found new ips from online")]

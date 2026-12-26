@@ -31,6 +31,12 @@ pub enum ApplicationType {
 /// dropship rules should be created on these paths *before* any legacy rules are deleted
 #[cfg(target_os = "windows")]
 fn get_known_application_paths_from_firewall() -> windows::core::Result<Vec<std::path::PathBuf>> {
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+
+    // Firewall enumeration uses COM on a Tokio worker, independently of the UI thread.
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+    let _com = scopeguard::guard((), |()| unsafe { CoUninitialize() });
+
     let matched = [
         super::get_blizzard_overwatch_rules()?.collect(),
         super::get_dropship_rules()?.collect(),
@@ -88,4 +94,14 @@ pub fn get_known_valid_application_paths(
     combined.retain(|x| x.exists());
 
     Ok(combined)
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[tokio::test]
+#[ignore = "reads local Windows Firewall application paths"]
+async fn can_discover_applications_on_a_worker() {
+    tokio::task::spawn_blocking(get_known_application_paths_from_firewall)
+        .await
+        .unwrap()
+        .unwrap();
 }

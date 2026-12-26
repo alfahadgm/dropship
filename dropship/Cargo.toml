@@ -1,6 +1,6 @@
 [package]
 name = "dropship"
-version = "3.0.7"
+version = "3.1.0"
 edition = "2024"
 
 [dependencies]
@@ -49,6 +49,7 @@ tokio = {
   features = [
     "fs",
     "macros",
+    "net",
     "rt-multi-thread",
     "time",
   ]

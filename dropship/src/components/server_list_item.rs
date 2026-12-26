@@ -1,7 +1,11 @@
 use eframe::egui;
 
 use crate::overwatch::ServerSelection;
-use crate::{api, visuals};
+use crate::{
+    api,
+    ping::{PingResult, Pings},
+    ping_icon, visuals,
+};
 
 use crate::assets;
 
@@ -48,6 +52,23 @@ pub fn server_list_indicators(
     });
 }
 
+pub fn refresh_ping_button(ui: &mut egui::Ui, has_servers: bool, checking: bool) -> egui::Response {
+    ui.label("regions");
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add_space(12.0); // match the region list's scroll bar margin
+        let label = if checking {
+            ui.ctx().request_repaint_after_secs(0.5);
+            "pinging..."
+        } else {
+            "refresh ping"
+        };
+        let button = egui::Button::new(label).min_size(egui::vec2(112.0, 0.0));
+        ui.add_enabled(has_servers && !checking, button)
+            .on_hover_text("measure all regions again\n~ indicates a regional estimate")
+    })
+    .inner
+}
+
 /// draw a writable selection
 pub fn server_list(
     ui: &mut egui::Ui,
@@ -55,7 +76,7 @@ pub fn server_list(
     desired_blocked_servers: &mut ServerSelection,
     blocked_servers: ServerSelection,
     //
-    pings: &std::collections::HashMap<String, Result<f32, String>>,
+    pings: &Pings,
     //
     theme: visuals::Theme,
 ) -> bool {
@@ -115,7 +136,17 @@ pub fn server_list(
                                 }
                             };
 
-                            text
+                            match pings.get(&server.ping) {
+                                Some(Ok(ping)) => match ping.fallback_region {
+                                    Some(region) => format!(
+                                        "{text}\n~ regional estimate via Google Cloud ({region})\nno ping reply from {}",
+                                        server.ping
+                                    ),
+                                    None => format!("{text}\nround trip to {}", server.ping),
+                                },
+                                Some(Err(error)) => format!("{text}\nping unavailable: {error}"),
+                                None => format!("{text}\nmeasuring ping..."),
+                            }
                         });
                     }
                 }
@@ -134,7 +165,7 @@ pub fn server_list_item(
     is_blocked: bool,
     i: usize,
     //
-    pings: &std::collections::HashMap<String, Result<f32, String>>,
+    pings: &Pings,
     //
     theme: visuals::Theme,
 ) -> Option<egui::Response> {
@@ -228,71 +259,140 @@ pub fn server_list_item(
                     }
                 }
 
-                {
-                    let (icon, _tooltip, tint) = {
-                        match pings.get(&server.ping) {
-                            // ping ok
-                            Some(Ok(ms)) => (
-                                Some(crate::ping_icon::ping_icon(*ms)),
-                                format!("{ms:.0}ms"),
-                                None,
-                            ),
-
-                            // ping error
-                            Some(Err(e)) => (
-                                // Some(crate::ping_icon::ping_icon(f32::NAN)),
-                                None,
-                                e.clone(),
-                                // Some(ui.visuals().error_fg_color),
-                                None,
-                            ),
-
-                            // ping pending
-                            None => (
-                                Some(crate::ping_icon::ping_icon_cycle(ui.time())),
-                                "pinging".to_string(),
-                                Some(ui.visuals().weak_text_color()),
-                            ),
-                        }
-                    };
-
-                    let tag_color = tint.unwrap_or(ui.style().visuals.text_color());
-
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let _icon = if let Some(icon) = icon {
-                            Some(
-                                ui.add(
-                                    egui::Image::new(icon)
-                                        .tint(tag_color)
-                                        .fit_to_exact_size(egui::vec2(16.0, 16.0)),
-                                ),
-                            )
-                        } else {
-                            None
-                        };
-
-                        ui.add_space(4.);
-
-                        {
-                            // let label = ui.colored_label(
-                            //     tag_color,
-                            //     server.token.to_ascii_lowercase(), // .to_ascii_uppercase()
-                            // );
-
-                            // // ping
-
-                            // if let Some(icon) = icon {
-                            //     icon.union(label);
-                            // }
-                        }
-                    });
-
-                    // testing
-                    // tag.response.on_hover_text_at_pointer(tooltip);
-                }
+                draw_ping(ui, rect, pings.get(&server.ping));
             });
         });
     });
 
     b
+}
+
+// Paint inside the button so the latency column never steals clicks from the row.
+fn draw_ping(ui: &egui::Ui, row: egui::Rect, ping: Option<&PingResult>) {
+    let (icon, text, color) = match ping {
+        Some(Ok(reading)) => {
+            let prefix = if reading.fallback_region.is_some() {
+                "~"
+            } else {
+                ""
+            };
+            (
+                ping_icon::ping_icon(reading.ms),
+                format!("{prefix}{:.0} ms", reading.ms),
+                ui.visuals().text_color(),
+            )
+        }
+        Some(Err(_)) => (
+            ping_icon::ICON_SIGNAL_BARS_SLASH,
+            "—".to_owned(),
+            ui.visuals().weak_text_color(),
+        ),
+        None => (
+            ping_icon::ping_icon_cycle(ui.time()),
+            "...".to_owned(),
+            ui.visuals().weak_text_color(),
+        ),
+    };
+    let icon_rect = egui::Rect::from_center_size(
+        row.left_center() + egui::vec2(12.0, 0.0),
+        egui::Vec2::splat(12.0),
+    );
+    let text_rect = ui.painter().text(
+        row.left_center() + egui::vec2(70.0, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        &text,
+        egui::FontId::monospace(12.0),
+        color,
+    );
+    if text_rect.left() >= icon_rect.right() + 2.0 {
+        egui::Image::new(icon).tint(color).paint_at(ui, icon_rect);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ping::Measurement;
+
+    #[test]
+    fn ping_fits_beside_the_longest_region_in_the_shared_panel() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(visuals::fonts());
+        egui_extras::install_image_loaders(&ctx);
+        let theme = visuals::Theme::Dark;
+        ctx.all_styles_mut(|s| visuals::visuals(s, theme));
+        let server = api::KnownServer {
+            title: "usa - southwest".into(),
+            token: "las1".into(),
+            bit: 9,
+            ping: "192.0.2.1".into(),
+            block: "192.0.2.0/24".into(),
+        };
+        let mut pings = Pings::default();
+        for (result, expected) in [
+            (None, "..."),
+            (
+                Some(Ok(Measurement {
+                    ms: 42.6,
+                    fallback_region: None,
+                })),
+                "43 ms",
+            ),
+            (
+                Some(Ok(Measurement {
+                    ms: 1234.0,
+                    fallback_region: Some("us-west4"),
+                })),
+                "~1234 ms",
+            ),
+            (Some(Err("timeout".into())), "—"),
+        ] {
+            let checking = result.is_none();
+            if let Some(result) = result {
+                pings.finish(server.ping.clone(), result);
+            }
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(crate::APP_MINI_WIDTH - 28.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(36.0);
+                    let button = refresh_ping_button(ui, true, checking);
+                    assert_eq!(button.enabled(), !checking);
+                });
+                ui.scope(|ui| {
+                    ui.set_width(crate::APP_MINI_WIDTH - 40.0);
+                    server_list(
+                        ui,
+                        std::slice::from_ref(&server),
+                        &mut ServerSelection::none(),
+                        ServerSelection::none(),
+                        &pings,
+                        theme,
+                    );
+                });
+            });
+            output.textures_delta.clear(); // no renderer in the layout test
+            let bounds = |label: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing label: {label}"))
+            };
+            assert!(bounds(expected).right() < bounds(&server.title).left());
+            assert!(
+                bounds("regions").right()
+                    < bounds(if checking {
+                        "pinging..."
+                    } else {
+                        "refresh ping"
+                    })
+                    .left()
+            );
+        }
+    }
 }

@@ -1,4 +1,5 @@
-use std::{collections::HashSet, io, path::PathBuf, str::FromStr};
+use ipnet::{IpNet, Ipv4Net, Ipv6Net};
+use std::{collections::HashSet, io, path::PathBuf};
 use wfp::{
     ActionType, AppIdConditionBuilder, FilterBuilder, FilterEngine, FilterEngineBuilder,
     FilterEnumerator, GUID, IpAddressConditionBuilder, Layer, ProviderBuilder, SubLayerBuilder,
@@ -15,6 +16,21 @@ const DROPSHIP_V3_WFP_SUBLAYER_GUID: GUID = GUID::from_u128(0x9d313d65_76a7_4213
 
 fn guid_equal(a: wfp::GUID, b: wfp::GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
+}
+
+fn connect_networks(cidr: &str) -> io::Result<(Option<Ipv4Net>, Ipv6Net)> {
+    let network = cidr
+        .parse::<IpNet>()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    Ok(match network.trunc() {
+        // Windows can classify dual-stack IPv4 connections only at ALE ConnectV6.
+        // Match the same subnet inside ::ffff:0:0/96 as well as on ConnectV4.
+        IpNet::V4(net) => (
+            Some(net),
+            Ipv6Net::new_assert(net.addr().to_ipv6_mapped(), 96 + net.prefix_len()),
+        ),
+        IpNet::V6(net) => (None, net),
+    })
 }
 
 pub struct WfpConnection {
@@ -156,31 +172,22 @@ impl WfpConnection {
 
             // add ips to condition
             for blocked_server in blocked_servers {
-                let networks = blocked_server.block.split(',');
-
-                for network in networks {
-                    let network = ipnet::IpNet::from_str(network)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-
-                    match network {
-                        ipnet::IpNet::V4(net) => {
-                            block_some_v4 = true;
-                            filter_v4 = filter_v4.condition(
-                                IpAddressConditionBuilder::remote()
-                                    .subnet_v4(net.addr(), net.prefix_len())
-                                    .build(),
-                            )
-                        }
-
-                        ipnet::IpNet::V6(net) => {
-                            block_some_v6 = true;
-                            filter_v6 = filter_v6.condition(
-                                IpAddressConditionBuilder::remote()
-                                    .subnet_v6(net.addr(), net.prefix_len())
-                                    .build(),
-                            )
-                        }
-                    };
+                for cidr in blocked_server.block.split(',') {
+                    let (v4, v6) = connect_networks(cidr)?;
+                    if let Some(net) = v4 {
+                        block_some_v4 = true;
+                        filter_v4 = filter_v4.condition(
+                            IpAddressConditionBuilder::remote()
+                                .subnet_v4(net.addr(), net.prefix_len())
+                                .build(),
+                        );
+                    }
+                    block_some_v6 = true;
+                    filter_v6 = filter_v6.condition(
+                        IpAddressConditionBuilder::remote()
+                            .subnet_v6(v6.addr(), v6.prefix_len())
+                            .build(),
+                    );
                 }
             }
 
@@ -274,4 +281,35 @@ pub fn delete_dropship_wfp(transaction: &Transaction) -> io::Result<()> {
     let _ = delete_provider(&transaction, &DROPSHIP_V3_WFP_PROVIDER_GUID);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dual_stack_matches_the_same_ipv4_boundaries() {
+        let (v4, v6) = connect_networks("34.157.122.128/25").unwrap();
+        assert_eq!(v4.unwrap(), "34.157.122.128/25".parse().unwrap());
+        assert_eq!(v6, "::ffff:34.157.122.128/121".parse().unwrap());
+        assert_eq!(
+            connect_networks("64.224.26.0/23").unwrap().1.prefix_len(),
+            119
+        );
+        assert_eq!(
+            connect_networks("34.18.61.77/32").unwrap().1.prefix_len(),
+            128
+        );
+    }
+
+    #[test]
+    fn native_ipv6_stays_on_connect_v6() {
+        let cidr = "2600:1900:4050::/44";
+        assert_eq!(
+            connect_networks(cidr).unwrap(),
+            (None, cidr.parse().unwrap())
+        );
+        assert!(connect_networks("").is_err());
+        assert!(connect_networks("34.84.0.0/33").is_err());
+    }
 }
